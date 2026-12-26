@@ -113,7 +113,8 @@ grant select on public.clients_read to authenticated;
 do $$
 declare p record;
 begin
-  for p in select polname, relname from pg_policies where schemaname = 'public' and polname like 'nl_%'
+  for p in select polname, relname from pg_policies
+    where schemaname = 'public' and relname in ('profiles', 'orders', 'clients')
   loop
     execute format('drop policy if exists %I on public.%I', p.polname, p.relname);
   end loop;
