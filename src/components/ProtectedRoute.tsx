@@ -21,10 +21,9 @@ export function ProtectedRoute({ roles }: { roles?: Role[] }) {
     return (
       <div className="loading">
         <div className="box">
-          <h2 style={{ marginBottom: 8 }}>No access</h2>
+          <h2 style={{ marginBottom: 8 }}>Not on the team yet</h2>
           <p className="muted" style={{ fontSize: 13 }}>
-            Your account has no assigned role. Ask the owner to create a row for{' '}
-            <code>{user.id}</code> in <code>public.profiles</code>.
+            There is no role assigned to <code>{user.id}</code>. Ask the owner to add it before you use the workshop board.
           </p>
         </div>
       </div>

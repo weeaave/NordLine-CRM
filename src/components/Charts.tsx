@@ -1,34 +1,12 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { formatDelta } from '../lib/analytics'
-
-export function useCountUp(target: number, duration = 650) {
-  const [value, setValue] = useState(0)
-
-  useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setValue(target)
-      return
-    }
-    const start = performance.now()
-    let frame = 0
-    const tick = (now: number) => {
-      const progress = Math.min(1, (now - start) / duration)
-      const eased = 1 - Math.pow(1 - progress, 3)
-      setValue(target * eased)
-      if (progress < 1) frame = requestAnimationFrame(tick)
-    }
-    frame = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(frame)
-  }, [target, duration])
-
-  return value
-}
+import { cx } from '../lib/cx'
 
 export function DeltaBadge({ value }: { value: number | null }) {
-  const tone = value === null ? '' : value > 0 ? ' up' : value < 0 ? ' down' : ''
+  const tone = value === null || value === 0 ? '' : value > 0 ? 'up' : 'down'
   const arrow = value !== null && value !== 0 ? (value > 0 ? '▲' : '▼') : ''
   return (
-    <span className={'delta' + tone}>
+    <span className={cx('delta', tone)}>
       {arrow && <span className="delta-arrow">{arrow}</span>}
       {formatDelta(value)}
     </span>
@@ -41,33 +19,36 @@ export type ChartPoint = {
   detail?: string
 }
 
+function ChartGuides({ max, format }: { max: number; format: (n: number) => string }) {
+  return (
+    <div className="chart-guides">
+      {[100, 50, 0].map(level => (
+        <div className="chart-guide" key={level}>
+          <span>{format(Math.round((max * level) / 100))}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export function ColumnChart({ data, format }: { data: ChartPoint[]; format: (n: number) => string }) {
   const [active, setActive] = useState<number | null>(null)
   const max = Math.max(...data.map(d => d.value), 1)
 
   return (
     <div className="chart-canvas">
-      <div className="chart-guides">
-        {[100, 50, 0].map(level => (
-          <div className="chart-guide" key={level}>
-            <span>{format(Math.round((max * level) / 100))}</span>
-          </div>
-        ))}
-      </div>
+      <ChartGuides max={max} format={format} />
       <div className="chart-body" onMouseLeave={() => setActive(null)}>
         {data.map((point, index) => {
           const pct = (point.value / max) * 100
           return (
             <div
-              className={'chart-col' + (active === index ? ' active' : '')}
+              className={cx('chart-col', active === index && 'active')}
               key={`${point.label}-${index}`}
               style={{ '--bar-h': `${pct}%` } as CSSProperties}
               onMouseEnter={() => setActive(index)}
             >
-              <div
-                className="chart-bar"
-                style={{ animationDelay: `${index * 22}ms` }}
-              />
+              <div className="chart-bar" />
               <span className="chart-x">{point.label}</span>
               {active === index && (
                 <div className="chart-tip">
@@ -108,13 +89,7 @@ export function AreaChart({ data, format }: { data: ChartPoint[]; format: (n: nu
 
   return (
     <div className="chart-canvas">
-      <div className="chart-guides">
-        {[100, 50, 0].map(level => (
-          <div className="chart-guide" key={level}>
-            <span>{format(Math.round((max * level) / 100))}</span>
-          </div>
-        ))}
-      </div>
+      <ChartGuides max={max} format={format} />
       <div className="area-wrap" onMouseLeave={() => setActive(null)}>
         <svg className="area-svg" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
           {area && <path className="area-fill" d={area} />}
@@ -126,7 +101,6 @@ export function AreaChart({ data, format }: { data: ChartPoint[]; format: (n: nu
                 cx={p.x}
                 cy={p.y}
                 r={active === index ? 4 : 2.5}
-                style={{ animationDelay: `${180 + index * 22}ms` }}
               />
               <rect
                 x={p.x - usableW / Math.max(1, data.length - 1) / 2}

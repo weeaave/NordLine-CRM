@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from 'react'
 import { X } from 'lucide-react'
+import { cx } from '../lib/cx'
 
 type ModalProps = {
   title: string
@@ -46,7 +47,7 @@ export function Confirm({ title, message, confirmLabel = 'Confirm', danger, onCo
       <p className="muted" style={{ fontSize: 13 }}>{message}</p>
       <div className="form-actions">
         <button className="btn" onClick={onClose}>Cancel</button>
-        <button className={'btn ' + (danger ? 'danger' : 'primary')} onClick={onConfirm}>
+        <button className={cx('btn', danger ? 'danger' : 'primary')} onClick={onConfirm}>
           {confirmLabel}
         </button>
       </div>

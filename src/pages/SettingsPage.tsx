@@ -50,7 +50,7 @@ export function SettingsPage() {
     }
     setProfiles(prev => prev.map(p => (p.id === id ? { ...p, ...patch } : p)))
     if (me?.id === id) await refreshProfile()
-    setNotice('Profile saved.')
+    setNotice('Access updated.')
   }
 
   const addProfile = async (e: React.FormEvent) => {
@@ -74,7 +74,7 @@ export function SettingsPage() {
     setUid('')
     setFullName('')
     setRole('master')
-    setNotice('Team member added.')
+    setNotice('Member added.')
   }
 
   return (
@@ -102,9 +102,9 @@ export function SettingsPage() {
             <span className="muted">role</span>
           </div>
           {loading ? (
-            <div className="empty">Loading team…</div>
+            <div className="empty">Reading team access…</div>
           ) : profiles.length === 0 ? (
-            <div className="empty">No profiles</div>
+            <div className="empty">No one has a profile yet. Add an auth UID to get started.</div>
           ) : profiles.map(profile => (
             <ProfileRow
               key={profile.id}
@@ -170,11 +170,6 @@ function ProfileRow({ profile, isSelf, busy, onSave }: {
   const [role, setRole] = useState<Role>(profile.role)
   const changed = name !== profile.full_name || role !== profile.role
 
-  useEffect(() => {
-    setName(profile.full_name)
-    setRole(profile.role)
-  }, [profile.full_name, profile.role])
-
   return (
     <div className="team-row">
       <div className="team-avatar">{(profile.full_name || 'U').slice(0, 1).toUpperCase()}</div>
@@ -185,7 +180,7 @@ function ProfileRow({ profile, isSelf, busy, onSave }: {
           value={name}
           onChange={e => setName(e.target.value)}
           placeholder="Full name"
-          aria-label={`Name for ${profile.id}`}
+          aria-label="Full name"
         />
         <div className="team-uid" title={profile.id}>{profile.id}{isSelf ? ' · you' : ''}</div>
       </div>
@@ -196,7 +191,7 @@ function ProfileRow({ profile, isSelf, busy, onSave }: {
           value={role}
           onChange={e => setRole(e.target.value as Role)}
           disabled={isSelf}
-          aria-label={`Role for ${profile.full_name || profile.id}`}
+          aria-label="Role"
         >
           {ROLES.map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
         </select>

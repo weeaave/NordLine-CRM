@@ -1,8 +1,6 @@
 # NordLine CRM
 
-A small, practical CRM for a car detailing workshop — built to track work orders, clients, revenue and staff workload without drowning in spreadsheets.
-
-Everything lives in one place: a daily board for orders, a client directory, owner-only analytics and charts, and a built-in database editor for people who are comfortable changing the schema directly.
+Work-order and client tracking for a car detailing workshop, with Supabase Auth, role-based access, owner analytics and an in-browser database editor.
 
 ## What's inside
 
@@ -11,13 +9,11 @@ Everything lives in one place: a daily board for orders, a client directory, own
 - **Analytics & Charts** — revenue, pipeline, average ticket, breakdowns by master and service, plus monthly/yearly client and earnings dynamics.
 - **Database editor** — browse, insert, edit and delete rows, and add, rename or drop columns on `orders` and `clients` right from the UI.
 - **Roles** — owner, admin and master, enforced with Supabase Auth and Postgres row-level security. Masters never see prices.
-- **Built for growth** — server-side pagination and SQL aggregates, debounced search with trigram indexes, so thousands of records still open fast.
+- **Server-side lists** — 50 rows per page with SQL-side counts and aggregates, plus trigram indexes for search.
 
 ## Stack
 
 React 19 · TypeScript · Vite · Supabase (Postgres, Auth, RLS) · React Router · Lucide icons · hand-written SVG charts
-
-No chart library, no Tailwind, no heavy UI framework — just a small, readable codebase with a dark industrial palette.
 
 ## Getting started
 
@@ -36,7 +32,7 @@ VITE_SUPABASE_ANON_KEY=YOUR_ANON_KEY
 
 Never put a `service_role` key or any `sb_secret_...` value in `.env`, `src/` or git. Those keys bypass row-level security and give full database access. If a secret key was ever pasted into frontend code or committed, rotate it in Supabase → Settings → API.
 
-3. Open `supabase/schema.sql` in the Supabase SQL Editor and run it. It creates the tables, indexes, RLS policies, seed rows, owner-only schema-management functions, and the paginated/aggregation RPCs. At the end it reloads the PostgREST schema cache.
+3. Open `supabase/schema.sql` in the Supabase SQL Editor and run it. It creates the tables, indexes, RLS policies, owner-only schema-management functions, and the paginated/aggregation RPCs. No demo rows are inserted. At the end it reloads the PostgREST schema cache.
 
 If you re-run the SQL later, you can refresh the API cache on its own with:
 
@@ -75,8 +71,8 @@ npm run build
 
 Access checks live in Postgres RLS policies, column grants and views — not only in the UI. `authenticated` has no direct `SELECT` on `orders.price` or `clients.total_spent`; both are exposed through `orders_read` and `clients_read`, which return `null` for money columns when the caller's role is `master`. Self-registration always creates a `master` profile, so nobody can grant themselves `owner` or `admin` through the API.
 
-## Notes on the database layer
+## Database notes
 
-List screens fetch 50 rows per page via `nl_orders_page` and `nl_clients_page` with a server-side total count. Dashboards and charts use `nl_orders_summary`, `nl_analytics_summary` and `nl_chart_series`, which return a handful of aggregated rows instead of pulling whole tables into the browser. If those RPCs are missing from PostgREST's cache, the frontend falls back to paginated reads from the same views until the cache is refreshed.
+Lists come from `orders_page` and `clients_page`; dashboards use `orders_summary`, `analytics_summary` and `chart_series` so the browser never pulls whole tables. Until PostgREST picks up a fresh `schema.sql`, those RPC calls can return `PGRST202` — the frontend falls back to reads from `orders_read` / `clients_read` with a 50,000-row cap. Run `notify pgrst, 'reload schema';` to get back on the RPC path.
 
-Column changes (`nl_add_column`, `nl_rename_column`, `nl_drop_column`) and full grid reads (`nl_db_page`) are restricted to the `owner` role and a fixed whitelist of `orders` and `clients`. Column names, types and defaults go through `format()` quoting rather than string concatenation.
+`db_add_column`, `db_rename_column`, `db_drop_column` and `db_rows` are owner-only and limited to `orders` and `clients`. Identifiers are quoted with `format('%I')`, defaults with `format('%L')`.

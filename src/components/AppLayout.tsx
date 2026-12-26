@@ -1,9 +1,22 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { LayoutDashboard, Users, BarChart3, LineChart, Database, Settings2, LogOut, Menu, X } from 'lucide-react'
+import {
+  LayoutDashboard, Users, BarChart3, LineChart, Database, Settings2,
+  LogOut, Menu, X, type LucideIcon,
+} from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
 import { ROLE_LABELS } from '../lib/constants'
+import { cx } from '../lib/cx'
 import Noise from './reactbits/Noise'
+
+const NAV: Array<{ to: string; label: string; icon: LucideIcon; end?: boolean; ownerOnly?: boolean }> = [
+  { to: '/', label: 'Work orders', icon: LayoutDashboard, end: true },
+  { to: '/clients', label: 'Clients', icon: Users },
+  { to: '/analytics', label: 'Analytics', icon: BarChart3, ownerOnly: true },
+  { to: '/charts', label: 'Charts', icon: LineChart, ownerOnly: true },
+  { to: '/database', label: 'Database', icon: Database, ownerOnly: true },
+  { to: '/settings', label: 'Team', icon: Settings2, ownerOnly: true },
+]
 
 export function AppLayout() {
   const { profile, signOut, isRole } = useAuth()
@@ -16,13 +29,12 @@ export function AppLayout() {
     navigate('/login')
   }
 
-  const navClass = ({ isActive }: { isActive: boolean }) =>
-    'rail-link' + (isActive ? ' active' : '')
+  const navClass = ({ isActive }: { isActive: boolean }) => cx('rail-link', isActive && 'active')
 
   const close = () => setOpen(false)
 
   return (
-    <div className={'shell' + (open ? ' menu-open' : '')}>
+    <div className={cx('shell', open && 'menu-open')}>
       <Noise opacity={0.012} fps={0} fixed style={{ pointerEvents: 'none' }} />
 
       <aside className="rail">
@@ -35,28 +47,17 @@ export function AppLayout() {
         </div>
 
         <nav className="rail-nav">
-          <NavLink to="/" end className={navClass} onClick={close}>
-            <LayoutDashboard size={15} /> <span>Work orders</span>
-          </NavLink>
-          <NavLink to="/clients" className={navClass} onClick={close}>
-            <Users size={15} /> <span>Clients</span>
-          </NavLink>
-          {isRole('owner') && (
-            <>
-              <NavLink to="/analytics" className={navClass} onClick={close}>
-                <BarChart3 size={15} /> <span>Analytics</span>
-              </NavLink>
-              <NavLink to="/charts" className={navClass} onClick={close}>
-                <LineChart size={15} /> <span>Charts</span>
-              </NavLink>
-              <NavLink to="/database" className={navClass} onClick={close}>
-                <Database size={15} /> <span>Database</span>
-              </NavLink>
-              <NavLink to="/settings" className={navClass} onClick={close}>
-                <Settings2 size={15} /> <span>Team</span>
-              </NavLink>
-            </>
-          )}
+          {NAV.filter(item => !item.ownerOnly || isRole('owner')).map(item => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              className={navClass}
+              onClick={close}
+            >
+              <item.icon size={15} /> <span>{item.label}</span>
+            </NavLink>
+          ))}
         </nav>
 
         <div className="rail-foot">

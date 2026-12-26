@@ -1,18 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Plus, RefreshCw, Trash2, Save, Columns3, Table2, Pencil } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { Plus, RefreshCw, Trash2, Save, Columns3, Table2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { fetchDbPage } from '../lib/data'
-import { Confirm, Modal } from '../components/Modal'
+import { DB_PAGE_SIZE } from '../lib/constants'
+import { cx } from '../lib/cx'
+import { coerceCell, formatCell } from '../lib/dbCells'
+import { ColumnManager, editableColumns, SYSTEM_COLUMNS } from '../components/ColumnManager'
+import { NewRowForm } from '../components/NewRowForm'
+import { Confirm } from '../components/Modal'
 import { Pager } from './BoardPage'
 import type { ColumnInfo } from '../types'
 
 const TABLES = ['orders', 'clients'] as const
 type TableName = typeof TABLES[number]
 type Row = Record<string, unknown>
-
-const SYSTEM_COLUMNS = ['id', 'created_at', 'updated_at']
-const COLUMN_TYPES = ['text', 'integer', 'numeric', 'boolean', 'timestamptz', 'date', 'jsonb']
-const PAGE_SIZE = 100
 
 export function DatabasePage() {
   const [table, setTable] = useState<TableName>('orders')
@@ -26,15 +27,7 @@ export function DatabasePage() {
   const [dirty, setDirty] = useState<Record<string, Row>>({})
   const [showColumns, setShowColumns] = useState(true)
   const [showNewRow, setShowNewRow] = useState(false)
-  const [newRow, setNewRow] = useState<Record<string, string>>({})
-  const [colName, setColName] = useState('')
-  const [colType, setColType] = useState('text')
-  const [colDefault, setColDefault] = useState('')
-  const [colBusy, setColBusy] = useState(false)
-  const [renaming, setRenaming] = useState<string | null>(null)
-  const [renameValue, setRenameValue] = useState('')
   const [dropping, setDropping] = useState<string | null>(null)
-  const [dropBusy, setDropBusy] = useState(false)
   const [deletingRow, setDeletingRow] = useState<Row | null>(null)
 
   const load = useCallback(async () => {
@@ -43,8 +36,8 @@ export function DatabasePage() {
     setDirty({})
     try {
       const [cols, pageData] = await Promise.all([
-        supabase.rpc('nl_list_columns', { tbl: table }),
-        fetchDbPage(table, page, PAGE_SIZE),
+        supabase.rpc('db_columns', { tbl: table }),
+        fetchDbPage(table, page, DB_PAGE_SIZE),
       ])
       if (cols.error) setError(cols.error.message)
       else setColumns((cols.data as ColumnInfo[]) || [])
@@ -56,14 +49,42 @@ export function DatabasePage() {
     setLoading(false)
   }, [table, page])
 
-  useEffect(() => {
-    void load()
-  }, [load])
+  useEffect(() => { void load() }, [load])
 
-  const editable = useMemo(
-    () => columns.filter(c => !SYSTEM_COLUMNS.includes(c.column_name)),
-    [columns]
-  )
+  const runDbAction = async (work: () => Promise<string | null>, okText: string) => {
+    const message = await work()
+    if (message) {
+      setError(message)
+      return false
+    }
+    setError(null)
+    setNotice(okText)
+    await load()
+    return true
+  }
+
+  const runQuery = (
+    work: () => PromiseLike<{ error: { message: string } | null }>,
+    okText: string
+  ) => runDbAction(async () => (await work()).error?.message ?? null, okText)
+
+  const callRpc = (fn: string, params: Record<string, unknown>, okText: string) =>
+    runQuery(() => supabase.rpc(fn, params), okText)
+
+  const confirmDrop = async () => {
+    if (!dropping) return
+    const ok = await callRpc('db_drop_column', { tbl: table, col_name: dropping }, 'Column dropped.')
+    if (ok) setDropping(null)
+  }
+
+  const confirmDeleteRow = async () => {
+    if (!deletingRow) return
+    const ok = await runQuery(
+      () => supabase.from(table).delete().eq('id', deletingRow.id as number).select('id'),
+      'Row deleted.'
+    )
+    if (ok) setDeletingRow(null)
+  }
 
   const setCell = (rowId: string, column: string, value: unknown) => {
     setDirty(prev => ({ ...prev, [rowId]: { ...(prev[rowId] || {}), [column]: value } }))
@@ -74,104 +95,13 @@ export function DatabasePage() {
     const rowId = String(row.id)
     const changes = dirty[rowId]
     if (!changes) return
-    const { error: err } = await supabase.from(table).update(changes).eq('id', row.id as number).select('id')
-    if (err) {
-      setError(err.message)
-      return
-    }
-    setError(null)
-    setDirty(prev => {
-      const next = { ...prev }
-      delete next[rowId]
-      return next
-    })
-    setNotice('Row saved.')
+    await runQuery(
+      () => supabase.from(table).update(changes).eq('id', row.id as number).select('id'),
+      'Row saved.'
+    )
   }
 
-  const insertRow = async () => {
-    const payload: Row = {}
-    for (const column of editable) {
-      const value = newRow[column.column_name]
-      if (value === undefined || value === '') continue
-      payload[column.column_name] = coerce(value, column.data_type)
-    }
-    const { error: err } = await supabase.from(table).insert(payload).select('id').single()
-    if (err) {
-      setError(err.message)
-      return
-    }
-    setError(null)
-    setNewRow({})
-    setShowNewRow(false)
-    setNotice('Row added.')
-    await load()
-  }
-
-  const addColumn = async () => {
-    if (!colName.trim()) return
-    setColBusy(true)
-    const { error: err } = await supabase.rpc('nl_add_column', {
-      tbl: table,
-      col_name: colName.trim().toLowerCase(),
-      col_type: colType,
-      col_default: colDefault || null,
-    })
-    setColBusy(false)
-    if (err) {
-      setError(err.message)
-      return
-    }
-    setError(null)
-    setColName('')
-    setColDefault('')
-    setNotice('Column added.')
-    await load()
-  }
-
-  const commitRename = async () => {
-    if (!renaming || !renameValue.trim()) return
-    const { error: err } = await supabase.rpc('nl_rename_column', {
-      tbl: table,
-      old_name: renaming,
-      new_name: renameValue.trim().toLowerCase(),
-    })
-    if (err) {
-      setError(err.message)
-      return
-    }
-    setError(null)
-    setNotice('Column renamed.')
-    setRenaming(null)
-    await load()
-  }
-
-  const commitDrop = async () => {
-    if (!dropping) return
-    setDropBusy(true)
-    const { error: err } = await supabase.rpc('nl_drop_column', { tbl: table, col_name: dropping })
-    setDropBusy(false)
-    setDropping(null)
-    if (err) {
-      setError(err.message)
-      return
-    }
-    setError(null)
-    setNotice('Column dropped.')
-    await load()
-  }
-
-  const commitDeleteRow = async () => {
-    if (!deletingRow) return
-    const { error: err } = await supabase.from(table).delete().eq('id', deletingRow.id as number).select('id')
-    if (err) {
-      setError(err.message)
-      return
-    }
-    setError(null)
-    setDeletingRow(null)
-    setNotice('Row deleted.')
-    await load()
-  }
+  const editable = editableColumns(columns)
 
   return (
     <div>
@@ -200,7 +130,7 @@ export function DatabasePage() {
           {TABLES.map(name => (
             <button
               key={name}
-              className={`db-rail-btn${table === name ? ' active' : ''}`}
+              className={cx('db-rail-btn', table === name && 'active')}
               onClick={() => {
                 setTable(name)
                 setPage(0)
@@ -211,7 +141,7 @@ export function DatabasePage() {
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Table2 size={13} /> {name}
               </span>
-              {table === name && <span className="db-count">{rows.length}</span>}
+              {table === name && <span className="db-count">{total}</span>}
             </button>
           ))}
         </nav>
@@ -221,221 +151,125 @@ export function DatabasePage() {
           {notice && <div className="alert ok">{notice}</div>}
 
           {showColumns && (
-            <section className="db-panel">
-              <div className="db-panel-head">
-                <span>Columns · {table}</span>
-                <span className="muted">{columns.length} total</span>
-              </div>
-              <div className="db-panel-body">
-                {columns.map(column => {
-                  const locked = SYSTEM_COLUMNS.includes(column.column_name)
-                  return (
-                    <div className="col-row" key={column.column_name}>
-                      <div>
-                        <div>{column.column_name}</div>
-                        <div className="col-meta">
-                          {column.data_type}
-                          {column.is_nullable === 'NO' ? ' · not null' : ''}
-                          {column.column_default ? ` · default ${column.column_default}` : ''}
-                        </div>
-                      </div>
-                      {locked ? (
-                        <span className="tag">system</span>
-                      ) : (
-                        <div className="row-actions">
-                          <button
-                            className="btn sm"
-                            onClick={() => {
-                              setRenaming(column.column_name)
-                              setRenameValue(column.column_name)
-                            }}
-                          >
-                            <Pencil size={12} /> Rename
-                          </button>
-                          <button
-                            className="btn sm danger"
-                            onClick={() => setDropping(column.column_name)}
-                            disabled={dropBusy}
-                          >
-                            <Trash2 size={12} /> Drop
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-                <div className="col-form">
-                  <input
-                    className="field"
-                    placeholder="column_name"
-                    value={colName}
-                    onChange={e => setColName(e.target.value)}
-                  />
-                  <select className="field" value={colType} onChange={e => setColType(e.target.value)}>
-                    {COLUMN_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-                  </select>
-                  <input
-                    className="field"
-                    placeholder="default (optional)"
-                    value={colDefault}
-                    onChange={e => setColDefault(e.target.value)}
-                  />
-                  <button className="btn primary" onClick={() => void addColumn()} disabled={colBusy || !colName.trim()}>
-                    {colBusy ? 'Adding…' : 'Add column'}
-                  </button>
-                </div>
-              </div>
-            </section>
+            <ColumnManager
+              table={table}
+              columns={columns}
+              onAdd={(name, type, defaultValue) =>
+                callRpc('db_add_column', {
+                  tbl: table, col_name: name, col_type: type, col_default: defaultValue,
+                }, 'Column added.')}
+              onRename={(oldName, newName) =>
+                callRpc('db_rename_column', {
+                  tbl: table, old_name: oldName, new_name: newName,
+                }, 'Column renamed.')}
+            />
           )}
 
           {showNewRow && (
-            <section className="db-panel">
-              <div className="db-panel-head">
-                <span>New row · {table}</span>
-                <span className="muted">{editable.length} fields</span>
-              </div>
-              <div className="db-panel-body">
-                <div className="newrow-grid">
-                  {editable.map(column => (
-                    <label className="field-label" key={column.column_name}>
-                      <span>{column.column_name} ({column.data_type})</span>
-                      <input
-                        className="field"
-                        value={newRow[column.column_name] ?? ''}
-                        onChange={e => setNewRow(prev => ({ ...prev, [column.column_name]: e.target.value }))}
-                        placeholder={column.column_default || ''}
-                      />
-                    </label>
-                  ))}
-                </div>
-                <div className="form-actions">
-                  <button className="btn" onClick={() => setShowNewRow(false)}>Cancel</button>
-                  <button className="btn primary" onClick={() => void insertRow()}>Insert row</button>
-                </div>
-              </div>
-            </section>
+            <NewRowForm
+              table={table}
+              columns={editable}
+              onCancel={() => setShowNewRow(false)}
+              onInsert={async payload => {
+                const ok = await runQuery(
+                  () => supabase.from(table).insert(payload).select('id').single(),
+                  'Row added.'
+                )
+                if (ok) setShowNewRow(false)
+              }}
+            />
           )}
 
           <div className="section-swap" key={`${table}:${page}`}>
-          <div className="db-scroll">
-            {loading ? (
-              <div className="empty">Loading {table}…</div>
-            ) : (
-              <table className="db-grid">
-                <thead>
-                  <tr>
-                    {columns.map(column => {
-                      const locked = SYSTEM_COLUMNS.includes(column.column_name)
+            <div className="db-scroll">
+              {loading ? (
+                <div className="empty">Opening {table}…</div>
+              ) : (
+                <table className="db-grid">
+                  <thead>
+                    <tr>
+                      {columns.map(column => {
+                        const locked = SYSTEM_COLUMNS.includes(column.column_name)
+                        return (
+                          <th key={column.column_name}>
+                            <div className="th-head">
+                              <span>
+                                {column.column_name}
+                                <span className="th-type">{column.data_type}</span>
+                              </span>
+                              {!locked && (
+                                <button
+                                  className="icon-btn danger"
+                                  onClick={() => setDropping(column.column_name)}
+                                  title={`Drop column ${column.column_name}`}
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              )}
+                            </div>
+                          </th>
+                        )
+                      })}
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map(row => {
+                      const rowId = String(row.id)
                       return (
-                        <th key={column.column_name}>
-                          <div className="th-head">
-                            <span>
-                              {column.column_name}
-                              <span className="th-type">{column.data_type}</span>
-                            </span>
-                            {!locked && (
-                              <button
-                                className="icon-btn danger"
-                                onClick={() => setDropping(column.column_name)}
-                                disabled={dropBusy}
-                                title={`Drop column ${column.column_name}`}
-                                aria-label={`Drop column ${column.column_name}`}
-                              >
-                                <Trash2 size={12} />
-                              </button>
-                            )}
-                          </div>
-                        </th>
-                      )
-                    })}
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map(row => {
-                    const rowId = String(row.id)
-                    const changed = Boolean(dirty[rowId])
-                    return (
-                      <tr key={rowId} className={changed ? 'dirty' : ''}>
-                        {columns.map(column => {
-                          const locked = SYSTEM_COLUMNS.includes(column.column_name)
-                          return (
+                        <tr key={rowId} className={dirty[rowId] ? 'dirty' : ''}>
+                          {columns.map(column => (
                             <td key={column.column_name}>
-                              {locked ? (
+                              {SYSTEM_COLUMNS.includes(column.column_name) ? (
                                 <span className="cell-readonly">{formatCell(row[column.column_name])}</span>
                               ) : (
                                 <input
                                   className="cell-input"
                                   value={formatCell(row[column.column_name])}
-                                  onChange={e => setCell(rowId, column.column_name, coerce(e.target.value, column.data_type))}
+                                  onChange={e => setCell(rowId, column.column_name, coerceCell(e.target.value, column.data_type))}
                                 />
                               )}
                             </td>
-                          )
-                        })}
-                        <td>
-                          <div className="row-actions">
-                            <button
-                              className="icon-btn"
-                              disabled={!changed}
-                              onClick={() => void saveRow(row)}
-                              title="Save row"
-                              aria-label="Save row"
-                            >
-                              <Save size={14} />
-                            </button>
-                            <button
-                              className="icon-btn danger"
-                              onClick={() => setDeletingRow(row)}
-                              title="Delete row"
-                              aria-label="Delete row"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                  {rows.length === 0 && (
-                    <tr><td colSpan={columns.length + 1} className="empty">No rows</td></tr>
-                  )}
-                </tbody>
-              </table>
-            )}
-          </div>
-          <Pager
-            page={page}
-            pages={Math.max(1, Math.ceil(total / PAGE_SIZE))}
-            total={total}
-            size={PAGE_SIZE}
-            onChange={setPage}
-          />
+                          ))}
+                          <td>
+                            <div className="row-actions">
+                              <button
+                                className="icon-btn"
+                                disabled={!dirty[rowId]}
+                                onClick={() => void saveRow(row)}
+                                title="Save row"
+                              >
+                                <Save size={14} />
+                              </button>
+                              <button
+                                className="icon-btn danger"
+                                onClick={() => setDeletingRow(row)}
+                                title="Delete row"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                    {rows.length === 0 && (
+                      <tr><td colSpan={columns.length + 1} className="empty">{table} has no rows on this page.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              )}
+            </div>
+            <Pager
+              page={page}
+              pages={Math.max(1, Math.ceil(total / DB_PAGE_SIZE))}
+              total={total}
+              size={DB_PAGE_SIZE}
+              onChange={setPage}
+            />
           </div>
         </div>
       </div>
-
-      {renaming && (
-        <Modal title="Rename column" onClose={() => setRenaming(null)}>
-          <form className="form" onSubmit={e => { e.preventDefault(); void commitRename() }}>
-            <label className="field-label">
-              <span>New name (lowercase snake_case)</span>
-              <input
-                className="field"
-                value={renameValue}
-                onChange={e => setRenameValue(e.target.value)}
-                pattern="[a-z][a-z0-9_]{0,40}"
-                required
-                autoFocus
-              />
-            </label>
-            <div className="form-actions">
-              <button type="button" className="btn" onClick={() => setRenaming(null)}>Cancel</button>
-              <button type="submit" className="btn primary">Rename</button>
-            </div>
-          </form>
-        </Modal>
-      )}
 
       {dropping && (
         <Confirm
@@ -444,7 +278,7 @@ export function DatabasePage() {
           confirmLabel="Drop column"
           danger
           onClose={() => setDropping(null)}
-          onConfirm={() => void commitDrop()}
+          onConfirm={() => void confirmDrop()}
         />
       )}
 
@@ -455,40 +289,9 @@ export function DatabasePage() {
           confirmLabel="Delete"
           danger
           onClose={() => setDeletingRow(null)}
-          onConfirm={() => void commitDeleteRow()}
+          onConfirm={() => void confirmDeleteRow()}
         />
       )}
     </div>
   )
-}
-
-function formatCell(value: unknown): string {
-  if (value === null || value === undefined) return ''
-  if (typeof value === 'object') return JSON.stringify(value)
-  return String(value)
-}
-
-function coerce(value: string, dataType: string): unknown {
-  if (value === '') return null
-  if (['integer', 'bigint', 'smallint'].includes(dataType)) {
-    const n = Number(value)
-    return Number.isFinite(n) ? Math.trunc(n) : value
-  }
-  if (['numeric', 'double precision', 'real'].includes(dataType)) {
-    const n = Number(value)
-    return Number.isFinite(n) ? n : value
-  }
-  if (dataType === 'boolean') {
-    if (value === 'true') return true
-    if (value === 'false') return false
-    return value
-  }
-  if (['jsonb', 'json'].includes(dataType)) {
-    try {
-      return JSON.parse(value)
-    } catch {
-      return value
-    }
-  }
-  return value
 }

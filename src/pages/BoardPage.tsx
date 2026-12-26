@@ -1,51 +1,51 @@
-import { useEffect, useState } from 'react';
-import { Plus, Search, X, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useAuth } from '../hooks/useAuth';
-import { fetchOrdersSummary, useDebounced, usePagedTable } from '../lib/data';
-import type { OrdersSummary } from '../lib/analytics';
-import { MASTERS, SERVICES, STAGES, money } from '../lib/constants';
-import { Modal } from '../components/Modal';
-import type { Order, OrderStage } from '../types';
+import { useEffect, useState } from 'react'
+import { Plus, Search, X, ChevronLeft, ChevronRight } from 'lucide-react'
+import { useAuth } from '../hooks/useAuth'
+import { fetchOrdersSummary, useDebounced, usePageQuery } from '../lib/data'
+import type { OrdersSummary } from '../lib/analytics'
+import { BOARD_PAGE_SIZE, MASTERS, SERVICES, STAGES, money } from '../lib/constants'
+import { cx } from '../lib/cx'
+import { Modal } from '../components/Modal'
+import type { Order, OrderStage } from '../types'
 
-type Filter = OrderStage | 'all';
-const PAGE_SIZE = 50;
+type Filter = OrderStage | 'all'
 
 export function BoardPage() {
-  const { profile, isRole } = useAuth();
-  const hideMoney = profile?.role === 'master';
-  const canEdit = isRole('owner', 'admin');
-  const [query, setQuery] = useState('');
-  const debounced = useDebounced(query);
-  const [filter, setFilter] = useState<Filter>('all');
-  const [page, setPage] = useState(0);
-  const [creating, setCreating] = useState(false);
+  const { profile, isRole } = useAuth()
+  const hideMoney = profile?.role === 'master'
+  const canEdit = isRole('owner', 'admin')
+  const [query, setQuery] = useState('')
+  const debounced = useDebounced(query)
+  const [filter, setFilter] = useState<Filter>('all')
+  const [page, setPage] = useState(0)
+  const [creating, setCreating] = useState(false)
   const [summary, setSummary] = useState<OrdersSummary>({
     total_count: 0, new_count: 0, booked_count: 0, work_count: 0, paid_count: 0, collected: 0,
-  });
+  })
 
-  const { rows: orders, total, loading, error, revision, insert, update } = usePagedTable<Order>(
-    'nl_orders_page',
+  const { rows: orders, total, loading, error, revision, insert, update } = usePageQuery<Order>(
+    'orders_page',
     'orders',
-    { query: debounced, stage: filter === 'all' ? null : filter, page, pageSize: PAGE_SIZE }
-  );
+    { query: debounced, stage: filter === 'all' ? null : filter, page, pageSize: BOARD_PAGE_SIZE }
+  )
 
-  useEffect(() => { setPage(0); }, [debounced, filter]);
+  useEffect(() => { setPage(0) }, [debounced, filter])
 
   useEffect(() => {
-    let active = true;
+    let active = true
     fetchOrdersSummary()
-      .then(result => { if (active) setSummary(result); })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [revision]);
+      .then(result => { if (active) setSummary(result) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [revision])
 
   const counts: Record<OrderStage, number> = {
     new: Number(summary.new_count),
     booked: Number(summary.booked_count),
     work: Number(summary.work_count),
     paid: Number(summary.paid_count),
-  };
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  }
+  const pages = Math.max(1, Math.ceil(total / BOARD_PAGE_SIZE))
 
   return (
     <div>
@@ -96,13 +96,13 @@ export function BoardPage() {
       </div>
 
       <div className="tabs">
-        <button className={`tab${filter === 'all' ? ' active' : ''}`} onClick={() => setFilter('all')}>
+        <button className={cx('tab', filter === 'all' && 'active')} onClick={() => setFilter('all')}>
           All <span className="count">{Number(summary.total_count).toLocaleString('en-US')}</span>
         </button>
         {STAGES.map(stage => (
           <button
             key={stage.id}
-            className={`tab${filter === stage.id ? ' active' : ''}`}
+            className={cx('tab', filter === stage.id && 'active')}
             onClick={() => setFilter(stage.id)}
           >
             {stage.title} <span className="count">{counts[stage.id].toLocaleString('en-US')}</span>
@@ -112,7 +112,7 @@ export function BoardPage() {
 
       <div className="section-swap" key={`${filter}:${page}`}>
         <div className="sheet">
-          <div className={`sheet-head${hideMoney ? ' nomoney' : ''}`}>
+          <div className={cx('sheet-head', hideMoney && 'nomoney')}>
             <span>#</span>
             <span>Time</span>
             <span>Vehicle / Service</span>
@@ -124,11 +124,11 @@ export function BoardPage() {
           </div>
 
           {loading ? (
-            <div className="empty">Loading orders…</div>
+            <div className="empty">Pulling today's orders…</div>
           ) : orders.length === 0 ? (
-            <div className="empty">Nothing here yet.</div>
+            <div className="empty">The bay is clear for this filter.</div>
           ) : orders.map(order => (
-            <div className={`order-row${hideMoney ? ' nomoney' : ''}`} key={order.id}>
+            <div className={cx('order-row', hideMoney && 'nomoney')} key={order.id}>
               <span className="mono muted">#{order.id}</span>
               <span className="mono muted">{order.scheduled_time || '-'}</span>
               <div className="cell-main">
@@ -142,7 +142,7 @@ export function BoardPage() {
               <span className="muted">{order.master || '-'}</span>
               <span>
                 {order.tag ? (
-                  <span className={`tag${order.tag === 'VIP' ? ' accent' : order.tag === 'Rush' ? ' warn' : ''}`}>
+                  <span className={cx('tag', order.tag === 'VIP' ? 'accent' : order.tag === 'Rush' && 'warn')}>
                     {order.tag}
                   </span>
                 ) : <span className="muted">-</span>}
@@ -154,7 +154,7 @@ export function BoardPage() {
                     className="field"
                     value={order.stage}
                     onChange={e => void update(order.id, { stage: e.target.value as OrderStage })}
-                    aria-label={`Stage for order ${order.id}`}
+                    aria-label="Stage"
                   >
                     {STAGES.map(s => <option key={s.id} value={s.id}>{s.title}</option>)}
                   </select>
@@ -165,30 +165,30 @@ export function BoardPage() {
             </div>
           ))}
         </div>
-        <Pager page={page} pages={pages} total={total} size={PAGE_SIZE} onChange={setPage} />
+        <Pager page={page} pages={pages} total={total} size={BOARD_PAGE_SIZE} onChange={setPage} />
       </div>
 
       {creating && (
         <NewOrderModal
           onClose={() => setCreating(false)}
           onCreate={async payload => {
-            if (await insert(payload)) setCreating(false);
+            if (await insert(payload)) setCreating(false)
           }}
         />
       )}
     </div>
-  );
+  )
 }
 
 export function Pager({ page, pages, total, size, onChange }: {
-  page: number;
-  pages: number;
-  total: number;
-  size: number;
-  onChange: (page: number) => void;
+  page: number
+  pages: number
+  total: number
+  size: number
+  onChange: (page: number) => void
 }) {
-  const from = total === 0 ? 0 : page * size + 1;
-  const to = Math.min((page + 1) * size, total);
+  const from = total === 0 ? 0 : page * size + 1
+  const to = Math.min((page + 1) * size, total)
   return (
     <div className="pager">
       <span className="muted num">{from}–{to} of {total.toLocaleString('en-US')}</span>
@@ -201,26 +201,26 @@ export function Pager({ page, pages, total, size, onChange }: {
         </button>
       </div>
     </div>
-  );
+  )
 }
 
 function NewOrderModal({ onClose, onCreate }: {
-  onClose: () => void;
-  onCreate: (payload: Partial<Order>) => Promise<void>;
+  onClose: () => void
+  onCreate: (payload: Partial<Order>) => Promise<void>
 }) {
-  const [client, setClient] = useState('');
-  const [phone, setPhone] = useState('');
-  const [car, setCar] = useState('');
-  const [serviceIndex, setServiceIndex] = useState(0);
-  const [master, setMaster] = useState(MASTERS[0]);
-  const [time, setTime] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [client, setClient] = useState('')
+  const [phone, setPhone] = useState('')
+  const [car, setCar] = useState('')
+  const [serviceIndex, setServiceIndex] = useState(0)
+  const [master, setMaster] = useState(MASTERS[0])
+  const [time, setTime] = useState('')
+  const [busy, setBusy] = useState(false)
 
-  const [serviceName, price] = SERVICES[serviceIndex];
+  const [serviceName, price] = SERVICES[serviceIndex]
 
   const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
+    e.preventDefault()
+    setBusy(true)
     await onCreate({
       stage: 'new',
       client_name: client.trim(),
@@ -231,9 +231,9 @@ function NewOrderModal({ onClose, onCreate }: {
       price,
       tag: 'New',
       scheduled_time: time.trim(),
-    });
-    setBusy(false);
-  };
+    })
+    setBusy(false)
+  }
 
   return (
     <Modal title="New work order" onClose={onClose}>
@@ -286,5 +286,5 @@ function NewOrderModal({ onClose, onCreate }: {
         </div>
       </form>
     </Modal>
-  );
+  )
 }

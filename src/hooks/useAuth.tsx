@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import type { Session, User } from '@supabase/supabase-js'
 import { supabase, supabaseConfigured } from '../lib/supabase'
 import type { Profile, Role } from '../types'
@@ -80,7 +80,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (session?.user) await loadProfile(session.user.id)
   }
 
-  const value = useMemo<AuthState>(() => ({
+  const value: AuthState = {
     session,
     user: session?.user ?? null,
     profile,
@@ -90,7 +90,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     signOut,
     refreshProfile,
     isRole: (...roles) => !!profile && roles.includes(profile.role),
-  }), [session, profile, loading, loadProfile])
+  }
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

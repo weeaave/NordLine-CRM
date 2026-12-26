@@ -17,29 +17,29 @@ export function AnalyticsPage() {
 
   useEffect(() => {
     let active = true
-    void fetchAnalyticsSummary().then(result => {
-      if (!active) return
-      setSummary(result)
-      setError(null)
-      setLoading(false)
-    }).catch(err => {
-      if (!active) return
-      setError(err instanceof Error ? err.message : 'Failed to load analytics')
-      setLoading(false)
-    })
-    return () => {
-      active = false
-    }
+    fetchAnalyticsSummary()
+      .then(result => {
+        if (!active) return
+        setSummary(result)
+        setError(null)
+        setLoading(false)
+      })
+      .catch(err => {
+        if (!active) return
+        setError(err instanceof Error ? err.message : 'Could not load analytics')
+        setLoading(false)
+      })
+    return () => { active = false }
   }, [])
 
-  const maxMaster = Math.max(...summary.by_master.map(r => Number(r.sum)), 1)
-  const maxService = Math.max(...summary.by_service.map(r => Number(r.sum)), 1)
+  // pipeline already includes paid orders; by_master sums every order's price once.
+  const total = Number(summary.pipeline) || 1
 
   return (
     <div>
       <header className="page-head">
         <div>
-          <div className="eyebrow">Owner view</div>
+          <div className="eyebrow">Workshop ledger</div>
           <h1>Analytics</h1>
           <div className="page-note">Revenue and workload across the workshop</div>
         </div>
@@ -47,61 +47,57 @@ export function AnalyticsPage() {
 
       {error && <div className="alert err">{error}</div>}
 
-      <div className="metrics">
-        <div className="metric">
-          <div className="summary-label">Collected</div>
-          <div className="summary-val">{money(summary.collected)}</div>
-        </div>
-        <div className="metric">
-          <div className="summary-label">Pipeline</div>
-          <div className="summary-val">{money(summary.pipeline)}</div>
-        </div>
-        <div className="metric">
-          <div className="summary-label">Orders</div>
-          <div className="summary-val">{Number(summary.order_count).toLocaleString('en-US')}</div>
-        </div>
-        <div className="metric">
-          <div className="summary-label">Average ticket</div>
-          <div className="summary-val">{money(summary.average_ticket)}</div>
-        </div>
+      <div className="ledger-totals">
+        <div><span>Collected</span><strong>{money(summary.collected)}</strong></div>
+        <div><span>Pipeline</span><strong>{money(summary.pipeline)}</strong></div>
+        <div><span>Orders</span><strong>{Number(summary.order_count).toLocaleString('en-US')}</strong></div>
+        <div><span>Average ticket</span><strong>{money(summary.average_ticket)}</strong></div>
       </div>
 
       {loading ? (
-        <div className="sheet"><div className="empty">Loading analytics…</div></div>
+        <div className="sheet"><div className="empty">Totalling the workshop ledger…</div></div>
       ) : (
-        <div className="bars">
-          <div className="bar-panel">
-            <h3>By master</h3>
-            {summary.by_master.map((row, i) => (
-              <div className="bar-item" key={row.name}>
-                <span className="bar-name">{row.name}</span>
-                <div className="bar-track">
-                  <div
-                    className="bar-fill"
-                    style={{ width: `${(Number(row.sum) / maxMaster) * 100}%`, animationDelay: `${i * 30}ms` }}
-                  />
-                </div>
-                <span className="bar-val">{money(row.sum)}</span>
-              </div>
-            ))}
-          </div>
-          <div className="bar-panel">
-            <h3>By service</h3>
-            {summary.by_service.length === 0 ? (
-              <p className="muted" style={{ fontSize: 12 }}>No records yet.</p>
-            ) : summary.by_service.map((row, i) => (
-              <div className="bar-item" key={row.name}>
-                <span className="bar-name" title={row.name}>{row.name}</span>
-                <div className="bar-track">
-                  <div
-                    className="bar-fill alt"
-                    style={{ width: `${(Number(row.sum) / maxService) * 100}%`, animationDelay: `${i * 30}ms` }}
-                  />
-                </div>
-                <span className="bar-val">{money(row.sum)}</span>
-              </div>
-            ))}
-          </div>
+        <div className="ledger">
+          <section>
+            <h3>Master workload</h3>
+            <table className="ledger-table">
+              <thead>
+                <tr><th>Master</th><th>Share</th><th className="num">Amount</th></tr>
+              </thead>
+              <tbody>
+                {summary.by_master.map(row => {
+                  const sum = Number(row.sum)
+                  return (
+                    <tr key={row.name}>
+                      <td>{row.name}</td>
+                      <td>
+                        <div className="ledger-track"><i style={{ width: `${(sum / total) * 100}%` }} /></div>
+                        <span className="ledger-pct">{Math.round((sum / total) * 100)}%</span>
+                      </td>
+                      <td className="num">{money(sum)}</td>
+                    </tr>
+                  )
+                })}
+                {summary.by_master.length === 0 && (
+                  <tr><td colSpan={3} className="empty">No assigned work yet.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </section>
+
+          <section className="ledger-services">
+            <h3>Service mix</h3>
+            <ol className="service-rank">
+              {summary.by_service.map((row, index) => (
+                <li key={row.name}>
+                  <span className="num muted">{String(index + 1).padStart(2, '0')}</span>
+                  <span>{row.name}</span>
+                  <span className="num">{money(row.sum)}</span>
+                </li>
+              ))}
+              {summary.by_service.length === 0 && <li className="muted">No services logged yet.</li>}
+            </ol>
+          </section>
         </div>
       )}
     </div>

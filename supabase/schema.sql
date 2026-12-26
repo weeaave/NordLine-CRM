@@ -48,33 +48,19 @@ alter table public.profiles enable row level security;
 alter table public.orders enable row level security;
 alter table public.clients enable row level security;
 
+-- All helper queries below are schema-qualified so they can run under the caller's search_path.
 create or replace function public.current_role()
-returns text
-language sql
-stable
-security definer
-set search_path = public
-as $$
+returns text language sql stable security definer as $$
   select p.role from public.profiles p where p.id = auth.uid() limit 1;
 $$;
 
 create or replace function public.is_staff()
-returns boolean
-language sql
-stable
-security definer
-set search_path = public
-as $$
+returns boolean language sql stable security definer as $$
   select public.current_role() in ('owner', 'admin', 'master');
 $$;
 
 create or replace function public.is_manager()
-returns boolean
-language sql
-stable
-security definer
-set search_path = public
-as $$
+returns boolean language sql stable security definer as $$
   select public.current_role() in ('owner', 'admin');
 $$;
 
@@ -120,27 +106,27 @@ begin
   end loop;
 end $$;
 
-create policy nl_profiles_read on public.profiles for select to authenticated
+create policy profiles_read on public.profiles for select to authenticated
   using (id = auth.uid() or public.current_role() = 'owner');
 
 -- New accounts can only register themselves as master; roles above that are assigned by an owner.
-create policy nl_profiles_self_register on public.profiles for insert to authenticated
+create policy profiles_self_register on public.profiles for insert to authenticated
   with check (id = auth.uid() and role = 'master');
 
-create policy nl_profiles_owner_write on public.profiles for all to authenticated
+create policy profiles_owner_write on public.profiles for all to authenticated
   using (public.current_role() = 'owner')
   with check (public.current_role() = 'owner');
 
-create policy nl_orders_read on public.orders for select to authenticated
+create policy orders_read_policy on public.orders for select to authenticated
   using (public.is_staff());
 
-create policy nl_orders_write on public.orders for all to authenticated
+create policy orders_write_policy on public.orders for all to authenticated
   using (public.is_manager()) with check (public.is_manager());
 
-create policy nl_clients_read on public.clients for select to authenticated
+create policy clients_read_policy on public.clients for select to authenticated
   using (public.is_staff());
 
-create policy nl_clients_write on public.clients for all to authenticated
+create policy clients_write_policy on public.clients for all to authenticated
   using (public.is_manager()) with check (public.is_manager());
 
 create or replace function public.set_updated_at()
@@ -155,32 +141,21 @@ drop trigger if exists trg_orders_updated on public.orders;
 create trigger trg_orders_updated before update on public.orders
 for each row execute function public.set_updated_at();
 
-insert into public.orders (stage, client_name, phone, car, service, master, price, tag, scheduled_time)
-select * from (values
-  ('new','Michael Foster','+1 415 555-0142','Audi Q5','Interior detailing','Noah Brooks',115,'VIP','10:00'),
-  ('booked','Sarah Bennett','+1 415 555-0187','Mazda CX-5','Body polish','Lucas Reed',180,'Rush','11:30'),
-  ('work','Daniel Price','+1 415 555-0214','BMW 5 G30','Ceramic coating (2 layers)','Ethan Cole',290,'VIP','12:00'),
-  ('work','Olivia Grant','+1 415 555-0308','Kia Sportage','Interior detailing','Noah Brooks',115,'Return','13:30'),
-  ('paid','Thomas Ward','+1 415 555-0339','Toyota Camry','Paint protection film','Lucas Reed',340,'VIP','09:00')
-) as v(stage,client_name,phone,car,service,master,price,tag,scheduled_time)
-where not exists (select 1 from public.orders limit 1);
-
-insert into public.clients (name, phone, car, visits, total_spent)
-select * from (values
-  ('Michael Foster','+1 415 555-0142','Audi Q5',2,230),
-  ('Sarah Bennett','+1 415 555-0187','Mazda CX-5',1,180),
-  ('Daniel Price','+1 415 555-0214','BMW 5 G30',3,670),
-  ('Olivia Grant','+1 415 555-0308','Kia Sportage',1,115),
-  ('Thomas Ward','+1 415 555-0339','Toyota Camry',4,980)
-) as v(name,phone,car,visits,total_spent)
-where not exists (select 1 from public.clients limit 1);
-
-create or replace function public._nl_allowed_table(tbl text)
-returns boolean language sql immutable as $$
-  select tbl in ('orders', 'clients');
+create or replace function public.require_owner()
+returns void language plpgsql as $$
+begin
+  if public.current_role() <> 'owner' then raise exception 'forbidden'; end if;
+end;
 $$;
 
-create or replace function public.nl_list_columns(tbl text)
+create or replace function public.require_allowed_table(tbl text)
+returns void language plpgsql as $$
+begin
+  if tbl not in ('orders', 'clients') then raise exception 'table not allowed'; end if;
+end;
+$$;
+
+create or replace function public.db_columns(tbl text)
 returns table (
   column_name text,
   data_type text,
@@ -192,8 +167,8 @@ security definer
 set search_path = public, information_schema
 as $$
 begin
-  if public.current_role() <> 'owner' then raise exception 'forbidden'; end if;
-  if not public._nl_allowed_table(tbl) then raise exception 'table not allowed'; end if;
+  perform public.require_owner();
+  perform public.require_allowed_table(tbl);
 
   return query
   select c.column_name::text, c.data_type::text, c.is_nullable::text, c.column_default::text
@@ -203,7 +178,7 @@ begin
 end;
 $$;
 
-create or replace function public.nl_add_column(tbl text, col_name text, col_type text, col_default text default null)
+create or replace function public.db_add_column(tbl text, col_name text, col_type text, col_default text default null)
 returns void
 language plpgsql
 security definer
@@ -212,8 +187,8 @@ as $$
 declare
   stmt text;
 begin
-  if public.current_role() <> 'owner' then raise exception 'forbidden'; end if;
-  if not public._nl_allowed_table(tbl) then raise exception 'table not allowed'; end if;
+  perform public.require_owner();
+  perform public.require_allowed_table(tbl);
   if col_name !~ '^[a-z][a-z0-9_]{0,40}$' then raise exception 'invalid column name'; end if;
   if col_type not in ('text','integer','numeric','boolean','timestamptz','date','jsonb') then
     raise exception 'type not allowed';
@@ -231,36 +206,36 @@ begin
 end;
 $$;
 
-create or replace function public.nl_rename_column(tbl text, old_name text, new_name text)
+create or replace function public.db_rename_column(tbl text, old_name text, new_name text)
 returns void
 language plpgsql
 security definer
 set search_path = public
 as $$
 begin
-  if public.current_role() <> 'owner' then raise exception 'forbidden'; end if;
-  if not public._nl_allowed_table(tbl) then raise exception 'table not allowed'; end if;
+  perform public.require_owner();
+  perform public.require_allowed_table(tbl);
   if old_name in ('id','created_at','updated_at') then raise exception 'cannot rename system column'; end if;
   if new_name !~ '^[a-z][a-z0-9_]{0,40}$' then raise exception 'invalid column name'; end if;
   execute format('alter table public.%I rename column %I to %I', tbl, old_name, new_name);
 end;
 $$;
 
-create or replace function public.nl_drop_column(tbl text, col_name text)
+create or replace function public.db_drop_column(tbl text, col_name text)
 returns void
 language plpgsql
 security definer
 set search_path = public
 as $$
 begin
-  if public.current_role() <> 'owner' then raise exception 'forbidden'; end if;
-  if not public._nl_allowed_table(tbl) then raise exception 'table not allowed'; end if;
+  perform public.require_owner();
+  perform public.require_allowed_table(tbl);
   if col_name in ('id','created_at','updated_at') then raise exception 'cannot drop system column'; end if;
   execute format('alter table public.%I drop column if exists %I', tbl, col_name);
 end;
 $$;
 
-create or replace function public.nl_orders_page(
+create or replace function public.orders_page(
   p_stage text default null,
   p_query text default null,
   p_limit integer default 50,
@@ -305,7 +280,7 @@ as $$
   offset greatest(coalesce(p_offset, 0), 0);
 $$;
 
-create or replace function public.nl_clients_page(
+create or replace function public.clients_page(
   p_query text default null,
   p_limit integer default 50,
   p_offset integer default 0
@@ -340,7 +315,7 @@ as $$
   offset greatest(coalesce(p_offset, 0), 0);
 $$;
 
-create or replace function public.nl_orders_summary()
+create or replace function public.orders_summary()
 returns table (
   total_count bigint,
   new_count bigint,
@@ -362,7 +337,7 @@ as $$
   from public.orders_read o;
 $$;
 
-create or replace function public.nl_chart_series(p_granularity text default 'month')
+create or replace function public.chart_series(p_granularity text default 'month')
 returns table (
   key text,
   label text,
@@ -381,7 +356,7 @@ declare
   start_date date;
   span interval;
 begin
-  if public.current_role() <> 'owner' then raise exception 'forbidden'; end if;
+  perform public.require_owner();
   if p_granularity not in ('month', 'year') then raise exception 'invalid granularity'; end if;
 
   if p_granularity = 'month' then
@@ -437,7 +412,7 @@ begin
 end;
 $$;
 
-create or replace function public.nl_analytics_summary()
+create or replace function public.analytics_summary()
 returns table (
   collected numeric,
   pipeline numeric,
@@ -450,7 +425,7 @@ language plpgsql
 stable
 as $$
 begin
-  if public.current_role() <> 'owner' then raise exception 'forbidden'; end if;
+  perform public.require_owner();
 
   return query
   with agg as (
@@ -480,7 +455,7 @@ begin
 end;
 $$;
 
-create or replace function public.nl_db_page(tbl text, p_limit integer default 100, p_offset integer default 0)
+create or replace function public.db_rows(tbl text, p_limit integer default 100, p_offset integer default 0)
 returns table (total_count bigint, rows jsonb)
 language plpgsql
 security definer
@@ -491,8 +466,8 @@ declare
   off integer := greatest(coalesce(p_offset, 0), 0);
   cnt bigint;
 begin
-  if public.current_role() <> 'owner' then raise exception 'forbidden'; end if;
-  if not public._nl_allowed_table(tbl) then raise exception 'table not allowed'; end if;
+  perform public.require_owner();
+  perform public.require_allowed_table(tbl);
 
   execute format('select count(*) from public.%I', tbl) into cnt;
   return query execute format(
@@ -502,7 +477,15 @@ begin
 end;
 $$;
 
+-- Role helpers are needed by RLS policies; the rest are explicit RPCs used by the app.
 revoke all on all functions in schema public from public;
-grant execute on all functions in schema public to authenticated;
+grant execute on function
+  public.current_role(), public.is_staff(), public.is_manager(),
+  public.db_columns(text), public.db_add_column(text, text, text, text),
+  public.db_rename_column(text, text, text), public.db_drop_column(text, text),
+  public.orders_page(text, text, integer, integer), public.clients_page(text, integer, integer),
+  public.orders_summary(), public.chart_series(text), public.analytics_summary(),
+  public.db_rows(text, integer, integer)
+to authenticated;
 
 notify pgrst, 'reload schema';

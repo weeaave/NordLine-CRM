@@ -1,5 +1,8 @@
 import type { Role } from '../types'
 
+export const BOARD_PAGE_SIZE = 50
+export const DB_PAGE_SIZE = 100
+
 export const STAGES = [
   { id: 'new', title: 'New' },
   { id: 'booked', title: 'Booked' },
@@ -14,7 +17,7 @@ export const SERVICES: Array<[string, number]> = [
   ['Paint protection film', 340],
 ]
 
-export const MASTERS = ['Ethan Cole', 'Lucas Reed', 'Noah Brooks']
+export const MASTERS = ['Victor Hale', 'Jonah Park', 'Miles Donovan']
 
 export const ROLE_LABELS: Record<Role, string> = {
   owner: 'Owner',
@@ -24,16 +27,3 @@ export const ROLE_LABELS: Record<Role, string> = {
 
 export const money = (n: number) =>
   '$' + Math.round(Number(n || 0)).toLocaleString('en-US')
-
-export const shortDate = (iso: string) => {
-  try {
-    return new Date(iso).toLocaleString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    return iso
-  }
-}

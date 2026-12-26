@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Plus, Search, Pencil, Trash2, X } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
-import { useDebounced, usePagedTable } from '../lib/data'
-import { money } from '../lib/constants'
+import { useDebounced, usePageQuery } from '../lib/data'
+import { BOARD_PAGE_SIZE, money } from '../lib/constants'
+import { cx } from '../lib/cx'
 import { Confirm, Modal } from '../components/Modal'
 import { Pager } from './BoardPage'
 import type { Client } from '../types'
-
-const PAGE_SIZE = 50
 
 export function ClientsPage() {
   const { profile, isRole } = useAuth()
@@ -16,10 +15,10 @@ export function ClientsPage() {
   const [query, setQuery] = useState('')
   const debounced = useDebounced(query)
   const [page, setPage] = useState(0)
-  const { rows: clients, total, loading, error, insert, update, remove } = usePagedTable<Client>(
-    'nl_clients_page',
+  const { rows: clients, total, loading, error, insert, update, remove } = usePageQuery<Client>(
+    'clients_page',
     'clients',
-    { query: debounced, page, pageSize: PAGE_SIZE }
+    { query: debounced, page, pageSize: BOARD_PAGE_SIZE }
   )
   const [editing, setEditing] = useState<Client | 'new' | null>(null)
   const [deleting, setDeleting] = useState<Client | null>(null)
@@ -28,7 +27,7 @@ export function ClientsPage() {
     setPage(0)
   }, [debounced])
 
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const pages = Math.max(1, Math.ceil(total / BOARD_PAGE_SIZE))
 
   const save = async (payload: Partial<Client>, id?: number) => {
     if (id ? await update(id, payload) : await insert(payload)) setEditing(null)
@@ -65,7 +64,7 @@ export function ClientsPage() {
 
       <div className="section-swap" key={page}>
         <div className="sheet">
-          <div className={`c-head${hideMoney ? ' nomoney' : ''}`}>
+          <div className={cx('c-head', hideMoney && 'nomoney')}>
             <span>Client</span>
             <span>Phone</span>
             <span>Vehicle</span>
@@ -75,11 +74,11 @@ export function ClientsPage() {
           </div>
 
           {loading ? (
-            <div className="empty">Loading…</div>
+            <div className="empty">Reading client records…</div>
           ) : clients.length === 0 ? (
-            <div className="empty">No matching clients.</div>
+            <div className="empty">No clients match that search.</div>
           ) : clients.map(client => (
-            <div className={`c-row${hideMoney ? ' nomoney' : ''}`} key={client.id}>
+            <div className={cx('c-row', hideMoney && 'nomoney')} key={client.id}>
               <div>
                 <div>{client.name}</div>
                 {client.notes && <div className="cell-sub">{client.notes}</div>}
@@ -90,10 +89,10 @@ export function ClientsPage() {
               {!hideMoney && <span className="cell-price">{money(client.total_spent)}</span>}
               {canEdit && (
                 <div className="row-actions">
-                  <button className="icon-btn" onClick={() => setEditing(client)} aria-label={`Edit ${client.name}`}>
+                  <button className="icon-btn" onClick={() => setEditing(client)} title="Edit client">
                     <Pencil size={14} />
                   </button>
-                  <button className="icon-btn danger" onClick={() => setDeleting(client)} aria-label={`Delete ${client.name}`}>
+                  <button className="icon-btn danger" onClick={() => setDeleting(client)} title="Delete client">
                     <Trash2 size={14} />
                   </button>
                 </div>
@@ -101,7 +100,7 @@ export function ClientsPage() {
             </div>
           ))}
         </div>
-        <Pager page={page} pages={pages} total={total} size={PAGE_SIZE} onChange={setPage} />
+        <Pager page={page} pages={pages} total={total} size={BOARD_PAGE_SIZE} onChange={setPage} />
       </div>
 
       {editing && (
