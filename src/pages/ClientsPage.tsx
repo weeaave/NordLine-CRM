@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Plus, Search, Pencil, Trash2, X } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
-import { useDebounced, usePagedRows } from '../lib/data'
+import { useDebounced, usePagedTable } from '../lib/data'
 import { money } from '../lib/constants'
 import { Confirm, Modal } from '../components/Modal'
 import { Pager } from './BoardPage'
@@ -16,7 +16,7 @@ export function ClientsPage() {
   const [query, setQuery] = useState('')
   const debounced = useDebounced(query)
   const [page, setPage] = useState(0)
-  const { rows: clients, total, loading, error, insert, update, remove } = usePagedRows<Client>(
+  const { rows: clients, total, loading, error, insert, update, remove } = usePagedTable<Client>(
     'nl_clients_page',
     'clients',
     { query: debounced, page, pageSize: PAGE_SIZE }
@@ -65,7 +65,7 @@ export function ClientsPage() {
 
       <div className="section-swap" key={page}>
         <div className="sheet">
-          <div className={'c-head' + (hideMoney ? ' nomoney' : '')}>
+          <div className={`c-head${hideMoney ? ' nomoney' : ''}`}>
             <span>Client</span>
             <span>Phone</span>
             <span>Vehicle</span>
@@ -75,11 +75,11 @@ export function ClientsPage() {
           </div>
 
           {loading ? (
-            <div className="empty">Loading clients…</div>
+            <div className="empty">Loading…</div>
           ) : clients.length === 0 ? (
-            <div className="empty">No clients match the current view.</div>
+            <div className="empty">No matching clients.</div>
           ) : clients.map(client => (
-            <div className={'c-row' + (hideMoney ? ' nomoney' : '')} key={client.id}>
+            <div className={`c-row${hideMoney ? ' nomoney' : ''}`} key={client.id}>
               <div>
                 <div>{client.name}</div>
                 {client.notes && <div className="cell-sub">{client.notes}</div>}

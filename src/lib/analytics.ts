@@ -119,20 +119,3 @@ export function formatDelta(value: number | null): string {
   return `${sign}${value.toFixed(1)}%`
 }
 
-export const EMPTY_ORDERS_SUMMARY: OrdersSummary = {
-  total_count: 0,
-  new_count: 0,
-  booked_count: 0,
-  work_count: 0,
-  paid_count: 0,
-  collected: 0,
-}
-
-export const EMPTY_ANALYTICS_SUMMARY: AnalyticsSummary = {
-  collected: 0,
-  pipeline: 0,
-  order_count: 0,
-  average_ticket: 0,
-  by_master: [],
-  by_service: [],
-}

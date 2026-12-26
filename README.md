@@ -73,10 +73,10 @@ npm run build
 | `admin` | Create and update work orders and clients |
 | `master` | Read-only access to orders and clients, with financial figures hidden |
 
-Access checks live in Postgres RLS policies and `security definer` RPCs, not only in the UI.
+Access checks live in Postgres RLS policies, column grants and views — not only in the UI. `authenticated` has no direct `SELECT` on `orders.price` or `clients.total_spent`; both are exposed through `orders_read` and `clients_read`, which return `null` for money columns when the caller's role is `master`. Self-registration always creates a `master` profile, so nobody can grant themselves `owner` or `admin` through the API.
 
 ## Notes on the database layer
 
-List screens fetch 50 rows per page via `nl_orders_page` and `nl_clients_page` with a server-side total count. Dashboards and charts use `nl_orders_summary`, `nl_analytics_summary` and `nl_chart_series`, which return a handful of aggregated rows instead of pulling whole tables into the browser. If those RPCs are missing from PostgREST's cache, the frontend falls back to paginated table queries until the cache is refreshed.
+List screens fetch 50 rows per page via `nl_orders_page` and `nl_clients_page` with a server-side total count. Dashboards and charts use `nl_orders_summary`, `nl_analytics_summary` and `nl_chart_series`, which return a handful of aggregated rows instead of pulling whole tables into the browser. If those RPCs are missing from PostgREST's cache, the frontend falls back to paginated reads from the same views until the cache is refreshed.
 
-Column changes (`nl_add_column`, `nl_rename_column`, `nl_drop_column`) are restricted to the `owner` role and a fixed whitelist of `orders` and `clients`, with strict name and type validation.
+Column changes (`nl_add_column`, `nl_rename_column`, `nl_drop_column`) and full grid reads (`nl_db_page`) are restricted to the `owner` role and a fixed whitelist of `orders` and `clients`. Column names, types and defaults go through `format()` quoting rather than string concatenation.

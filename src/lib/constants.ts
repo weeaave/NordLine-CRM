@@ -9,12 +9,12 @@ export const STAGES = [
 
 export const SERVICES: Array<[string, number]> = [
   ['Body polish', 180],
-  ['Ceramic coating · 2 layers', 290],
+  ['Ceramic coating (2 layers)', 290],
   ['Interior detailing', 115],
   ['Paint protection film', 340],
 ]
 
-export const MASTERS = ['Ilya Safonov', 'Dmitry Orlov', 'Artem Belov']
+export const MASTERS = ['Ethan Cole', 'Lucas Reed', 'Noah Brooks']
 
 export const ROLE_LABELS: Record<Role, string> = {
   owner: 'Owner',

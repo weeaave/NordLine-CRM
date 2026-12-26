@@ -1,84 +1,16 @@
 create extension if not exists pgcrypto;
+create extension if not exists pg_trgm;
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   full_name text not null default '',
-  role text not null check (role in ('owner', 'admin', 'master')) default 'master',
+  role text not null default 'master' check (role in ('owner', 'admin', 'master')),
   created_at timestamptz not null default now()
 );
 
-alter table public.profiles enable row level security;
-
-create or replace function public.current_role()
-returns text
-language plpgsql
-stable
-security definer
-set search_path = public
-as $$
-declare
-  r text;
-begin
-  select p.role into r from public.profiles p where p.id = auth.uid() limit 1;
-  return r;
-end;
-$$;
-
-create or replace function public.is_staff()
-returns boolean
-language sql
-stable
-security definer
-set search_path = public
-as $$
-  select exists (
-    select 1 from public.profiles p
-    where p.id = auth.uid() and p.role in ('owner', 'admin', 'master')
-  );
-$$;
-
-create or replace function public.is_manager()
-returns boolean
-language sql
-stable
-security definer
-set search_path = public
-as $$
-  select exists (
-    select 1 from public.profiles p
-    where p.id = auth.uid() and p.role in ('owner', 'admin')
-  );
-$$;
-
-drop policy if exists "profiles read own or owner" on public.profiles;
-create policy "profiles read own or owner" on public.profiles
-for select to authenticated
-using (id = auth.uid() or public.current_role() = 'owner');
-
-drop policy if exists "profiles self insert" on public.profiles;
-create policy "profiles self insert" on public.profiles
-for insert to authenticated
-with check (id = auth.uid());
-
-drop policy if exists "profiles owner insert" on public.profiles;
-create policy "profiles owner insert" on public.profiles
-for insert to authenticated
-with check (public.current_role() = 'owner');
-
-drop policy if exists "profiles owner update" on public.profiles;
-create policy "profiles owner update" on public.profiles
-for update to authenticated
-using (public.current_role() = 'owner')
-with check (public.current_role() = 'owner');
-
-drop policy if exists "profiles owner delete" on public.profiles;
-create policy "profiles owner delete" on public.profiles
-for delete to authenticated
-using (public.current_role() = 'owner');
-
 create table if not exists public.orders (
   id bigint generated always as identity primary key,
-  stage text not null check (stage in ('new', 'booked', 'work', 'paid')) default 'new',
+  stage text not null default 'new' check (stage in ('new', 'booked', 'work', 'paid')),
   client_name text not null,
   phone text not null default '',
   car text not null default '',
@@ -92,23 +24,11 @@ create table if not exists public.orders (
   updated_at timestamptz not null default now()
 );
 
-alter table public.orders enable row level security;
-
-drop policy if exists "orders read staff" on public.orders;
-create policy "orders read staff" on public.orders
-for select to authenticated using (public.is_staff());
-
-drop policy if exists "orders write managers" on public.orders;
-create policy "orders write managers" on public.orders
-for insert to authenticated with check (public.is_manager());
-
-drop policy if exists "orders update managers" on public.orders;
-create policy "orders update managers" on public.orders
-for update to authenticated using (public.is_manager()) with check (public.is_manager());
-
-drop policy if exists "orders delete managers" on public.orders;
-create policy "orders delete managers" on public.orders
-for delete to authenticated using (public.is_manager());
+create index if not exists orders_recent_idx on public.orders (created_at desc, id desc);
+create index if not exists orders_stage_idx on public.orders (stage, created_at desc, id desc);
+create index if not exists orders_client_trgm_idx on public.orders using gin (client_name gin_trgm_ops);
+create index if not exists orders_car_trgm_idx on public.orders using gin (car gin_trgm_ops);
+create index if not exists orders_service_trgm_idx on public.orders using gin (service gin_trgm_ops);
 
 create table if not exists public.clients (
   id bigint generated always as identity primary key,
@@ -121,23 +41,106 @@ create table if not exists public.clients (
   created_at timestamptz not null default now()
 );
 
+create index if not exists clients_recent_idx on public.clients (created_at desc, id desc);
+create index if not exists clients_name_trgm_idx on public.clients using gin (name gin_trgm_ops);
+
+alter table public.profiles enable row level security;
+alter table public.orders enable row level security;
 alter table public.clients enable row level security;
 
-drop policy if exists "clients read staff" on public.clients;
-create policy "clients read staff" on public.clients
-for select to authenticated using (public.is_staff());
+create or replace function public.current_role()
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select p.role from public.profiles p where p.id = auth.uid() limit 1;
+$$;
 
-drop policy if exists "clients insert managers" on public.clients;
-create policy "clients insert managers" on public.clients
-for insert to authenticated with check (public.is_manager());
+create or replace function public.is_staff()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select public.current_role() in ('owner', 'admin', 'master');
+$$;
 
-drop policy if exists "clients update managers" on public.clients;
-create policy "clients update managers" on public.clients
-for update to authenticated using (public.is_manager()) with check (public.is_manager());
+create or replace function public.is_manager()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select public.current_role() in ('owner', 'admin');
+$$;
 
-drop policy if exists "clients delete managers" on public.clients;
-create policy "clients delete managers" on public.clients
-for delete to authenticated using (public.is_manager());
+-- Direct table grants leave money columns out. Everything that needs them reads
+-- through orders_read / clients_read, which mask prices for the master role.
+revoke select on public.orders from authenticated;
+grant select (id, stage, client_name, phone, car, service, master, tag, scheduled_time, notes, created_at, updated_at) on public.orders to authenticated;
+grant insert, update, delete on public.orders to authenticated;
+
+revoke select on public.clients from authenticated;
+grant select (id, name, phone, car, visits, notes, created_at) on public.clients to authenticated;
+grant insert, update, delete on public.clients to authenticated;
+
+grant select, insert, update, delete on public.profiles to authenticated;
+grant usage on schema public to authenticated;
+
+create or replace view public.orders_read as
+select
+  o.id, o.stage, o.client_name, o.phone, o.car, o.service, o.master,
+  case when public.is_manager() then o.price else null end as price,
+  o.tag, o.scheduled_time, o.notes, o.created_at, o.updated_at
+from public.orders o
+where public.is_staff();
+
+create or replace view public.clients_read as
+select
+  c.id, c.name, c.phone, c.car, c.visits,
+  case when public.is_manager() then c.total_spent else null end as total_spent,
+  c.notes, c.created_at
+from public.clients c
+where public.is_staff();
+
+grant select on public.orders_read to authenticated;
+grant select on public.clients_read to authenticated;
+
+do $$
+declare p record;
+begin
+  for p in select polname, relname from pg_policies where schemaname = 'public' and polname like 'nl_%'
+  loop
+    execute format('drop policy if exists %I on public.%I', p.polname, p.relname);
+  end loop;
+end $$;
+
+create policy nl_profiles_read on public.profiles for select to authenticated
+  using (id = auth.uid() or public.current_role() = 'owner');
+
+-- New accounts can only register themselves as master; roles above that are assigned by an owner.
+create policy nl_profiles_self_register on public.profiles for insert to authenticated
+  with check (id = auth.uid() and role = 'master');
+
+create policy nl_profiles_owner_write on public.profiles for all to authenticated
+  using (public.current_role() = 'owner')
+  with check (public.current_role() = 'owner');
+
+create policy nl_orders_read on public.orders for select to authenticated
+  using (public.is_staff());
+
+create policy nl_orders_write on public.orders for all to authenticated
+  using (public.is_manager()) with check (public.is_manager());
+
+create policy nl_clients_read on public.clients for select to authenticated
+  using (public.is_staff());
+
+create policy nl_clients_write on public.clients for all to authenticated
+  using (public.is_manager()) with check (public.is_manager());
 
 create or replace function public.set_updated_at()
 returns trigger language plpgsql as $$
@@ -153,21 +156,21 @@ for each row execute function public.set_updated_at();
 
 insert into public.orders (stage, client_name, phone, car, service, master, price, tag, scheduled_time)
 select * from (values
-  ('new','Max Volkov','+1 415 555-0123','Audi Q5','Interior detailing','Ilya Safonov',115,'VIP','10:00'),
-  ('booked','Elena Sokolova','+1 415 555-0190','Mazda CX-5','Body polish','Dmitry Orlov',180,'Rush','11:30'),
-  ('work','Andrey Morozov','+1 415 555-0215','BMW 5 G30','Ceramic coating · 2 layers','Artem Belov',290,'VIP','12:00'),
-  ('work','Olga Lebedeva','+1 415 555-0301','Kia Sportage','Interior detailing','Ilya Safonov',115,'Return','13:30'),
-  ('paid','Sergey Pavlov','+1 415 555-0321','Toyota Camry','Paint protection film','Dmitry Orlov',340,'VIP','09:00')
+  ('new','Michael Foster','+1 415 555-0142','Audi Q5','Interior detailing','Noah Brooks',115,'VIP','10:00'),
+  ('booked','Sarah Bennett','+1 415 555-0187','Mazda CX-5','Body polish','Lucas Reed',180,'Rush','11:30'),
+  ('work','Daniel Price','+1 415 555-0214','BMW 5 G30','Ceramic coating (2 layers)','Ethan Cole',290,'VIP','12:00'),
+  ('work','Olivia Grant','+1 415 555-0308','Kia Sportage','Interior detailing','Noah Brooks',115,'Return','13:30'),
+  ('paid','Thomas Ward','+1 415 555-0339','Toyota Camry','Paint protection film','Lucas Reed',340,'VIP','09:00')
 ) as v(stage,client_name,phone,car,service,master,price,tag,scheduled_time)
 where not exists (select 1 from public.orders limit 1);
 
 insert into public.clients (name, phone, car, visits, total_spent)
 select * from (values
-  ('Max Volkov','+1 415 555-0123','Audi Q5',2,230),
-  ('Elena Sokolova','+1 415 555-0190','Mazda CX-5',1,180),
-  ('Andrey Morozov','+1 415 555-0215','BMW 5 G30',3,670),
-  ('Olga Lebedeva','+1 415 555-0301','Kia Sportage',1,115),
-  ('Sergey Pavlov','+1 415 555-0321','Toyota Camry',4,980)
+  ('Michael Foster','+1 415 555-0142','Audi Q5',2,230),
+  ('Sarah Bennett','+1 415 555-0187','Mazda CX-5',1,180),
+  ('Daniel Price','+1 415 555-0214','BMW 5 G30',3,670),
+  ('Olivia Grant','+1 415 555-0308','Kia Sportage',1,115),
+  ('Thomas Ward','+1 415 555-0339','Toyota Camry',4,980)
 ) as v(name,phone,car,visits,total_spent)
 where not exists (select 1 from public.clients limit 1);
 
@@ -188,12 +191,9 @@ security definer
 set search_path = public, information_schema
 as $$
 begin
-  if public.current_role() <> 'owner' then
-    raise exception 'forbidden';
-  end if;
-  if not public._nl_allowed_table(tbl) then
-    raise exception 'table not allowed';
-  end if;
+  if public.current_role() <> 'owner' then raise exception 'forbidden'; end if;
+  if not public._nl_allowed_table(tbl) then raise exception 'table not allowed'; end if;
+
   return query
   select c.column_name::text, c.data_type::text, c.is_nullable::text, c.column_default::text
   from information_schema.columns c
@@ -217,10 +217,14 @@ begin
   if col_type not in ('text','integer','numeric','boolean','timestamptz','date','jsonb') then
     raise exception 'type not allowed';
   end if;
+
   stmt := format('alter table public.%I add column %I %s', tbl, col_name, col_type);
   if col_default is not null and col_default <> '' then
-    if col_default !~ '^[a-zA-Z0-9_''\.\-\:\s\(\)]+$' then raise exception 'invalid default'; end if;
-    stmt := stmt || format(' default %s', col_default);
+    if col_default in ('now()', 'current_timestamp', 'current_date', 'true', 'false', '0') then
+      stmt := stmt || ' default ' || col_default;
+    else
+      stmt := stmt || format(' default %L', col_default);
+    end if;
   end if;
   execute stmt;
 end;
@@ -250,20 +254,10 @@ as $$
 begin
   if public.current_role() <> 'owner' then raise exception 'forbidden'; end if;
   if not public._nl_allowed_table(tbl) then raise exception 'table not allowed'; end if;
-  if col_name in ('id','created_at') then raise exception 'cannot drop system column'; end if;
+  if col_name in ('id','created_at','updated_at') then raise exception 'cannot drop system column'; end if;
   execute format('alter table public.%I drop column if exists %I', tbl, col_name);
 end;
 $$;
-
-create extension if not exists pg_trgm;
-
-create index if not exists orders_created_at_idx on public.orders (created_at desc, id desc);
-create index if not exists orders_stage_created_idx on public.orders (stage, created_at desc, id desc);
-create index if not exists clients_created_at_idx on public.clients (created_at desc, id desc);
-create index if not exists orders_client_name_trgm_idx on public.orders using gin (client_name gin_trgm_ops);
-create index if not exists orders_car_trgm_idx on public.orders using gin (car gin_trgm_ops);
-create index if not exists orders_service_trgm_idx on public.orders using gin (service gin_trgm_ops);
-create index if not exists clients_name_trgm_idx on public.clients using gin (name gin_trgm_ops);
 
 create or replace function public.nl_orders_page(
   p_stage text default null,
@@ -289,16 +283,13 @@ returns table (
 )
 language sql
 stable
-security invoker
-set search_path = public
 as $$
   select
     o.id, o.stage, o.client_name, o.phone, o.car, o.service, o.master,
     o.price, o.tag, o.scheduled_time, o.notes, o.created_at, o.updated_at,
     count(*) over () as total_count
-  from public.orders o
-  where public.is_staff()
-    and (p_stage is null or o.stage = p_stage)
+  from public.orders_read o
+  where (p_stage is null or o.stage = p_stage)
     and (
       nullif(btrim(coalesce(p_query, '')), '') is null
       or o.client_name ilike '%' || btrim(p_query) || '%'
@@ -331,15 +322,12 @@ returns table (
 )
 language sql
 stable
-security invoker
-set search_path = public
 as $$
   select
     c.id, c.name, c.phone, c.car, c.visits, c.total_spent, c.notes, c.created_at,
     count(*) over () as total_count
-  from public.clients c
-  where public.is_staff()
-    and (
+  from public.clients_read c
+  where (
       nullif(btrim(coalesce(p_query, '')), '') is null
       or c.name ilike '%' || btrim(p_query) || '%'
       or c.phone ilike '%' || btrim(p_query) || '%'
@@ -362,8 +350,6 @@ returns table (
 )
 language sql
 stable
-security invoker
-set search_path = public
 as $$
   select
     count(*)::bigint,
@@ -372,8 +358,7 @@ as $$
     count(*) filter (where o.stage = 'work')::bigint,
     count(*) filter (where o.stage = 'paid')::bigint,
     coalesce(sum(o.price) filter (where o.stage = 'paid'), 0)::numeric
-  from public.orders o
-  where public.is_staff();
+  from public.orders_read o;
 $$;
 
 create or replace function public.nl_chart_series(p_granularity text default 'month')
@@ -389,8 +374,6 @@ returns table (
 )
 language plpgsql
 stable
-security invoker
-set search_path = public
 as $$
 declare
   anchor date := date_trunc(p_granularity, now() at time zone 'UTC')::date;
@@ -420,7 +403,7 @@ begin
     select
       to_char(date_trunc(p_granularity, c.created_at at time zone 'UTC'), case when p_granularity = 'month' then 'YYYY-MM' else 'YYYY' end) as key,
       count(*)::bigint as clients
-    from public.clients c
+    from public.clients_read c
     where c.created_at >= start_date
     group by 1
   ),
@@ -431,7 +414,7 @@ begin
       count(distinct lower(btrim(o.client_name)))::bigint as active_clients,
       coalesce(sum(o.price) filter (where o.stage = 'paid'), 0)::numeric as earnings,
       coalesce(sum(o.price), 0)::numeric as pipeline
-    from public.orders o
+    from public.orders_read o
     where o.created_at >= start_date
     group by 1
   )
@@ -464,8 +447,6 @@ returns table (
 )
 language plpgsql
 stable
-security invoker
-set search_path = public
 as $$
 begin
   if public.current_role() <> 'owner' then raise exception 'forbidden'; end if;
@@ -477,20 +458,20 @@ begin
       coalesce(sum(o.price), 0)::numeric as pipeline,
       count(*)::bigint as order_count,
       case when count(*) > 0 then round(sum(o.price) / count(*))::numeric else 0::numeric end as average_ticket
-    from public.orders o
+    from public.orders_read o
   ),
   masters as (
     select coalesce(jsonb_agg(jsonb_build_object('name', master, 'sum', total) order by total desc), '[]'::jsonb) as items
     from (
       select case when btrim(o.master) = '' then 'Unassigned' else o.master end as master, sum(o.price) as total
-      from public.orders o group by 1
+      from public.orders_read o group by 1
     ) t
   ),
   services as (
     select coalesce(jsonb_agg(jsonb_build_object('name', service, 'sum', total) order by total desc), '[]'::jsonb) as items
     from (
       select case when btrim(o.service) = '' then 'Unspecified' else o.service end as service, sum(o.price) as total
-      from public.orders o group by 1
+      from public.orders_read o group by 1
     ) t
   )
   select agg.collected, agg.pipeline, agg.order_count, agg.average_ticket, masters.items, services.items
@@ -498,29 +479,29 @@ begin
 end;
 $$;
 
-grant usage on schema public to authenticated;
-grant select, insert, update, delete on public.orders to authenticated;
-grant select, insert, update, delete on public.clients to authenticated;
-grant select, insert, update, delete on public.profiles to authenticated;
+create or replace function public.nl_db_page(tbl text, p_limit integer default 100, p_offset integer default 0)
+returns table (total_count bigint, rows jsonb)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  lim integer := least(greatest(coalesce(p_limit, 100), 1), 200);
+  off integer := greatest(coalesce(p_offset, 0), 0);
+  cnt bigint;
+begin
+  if public.current_role() <> 'owner' then raise exception 'forbidden'; end if;
+  if not public._nl_allowed_table(tbl) then raise exception 'table not allowed'; end if;
 
-revoke all on function public.nl_list_columns(text) from public;
-revoke all on function public.nl_add_column(text, text, text, text) from public;
-revoke all on function public.nl_rename_column(text, text, text) from public;
-revoke all on function public.nl_drop_column(text, text) from public;
-revoke all on function public.nl_orders_page(text, text, integer, integer) from public;
-revoke all on function public.nl_clients_page(text, integer, integer) from public;
-revoke all on function public.nl_orders_summary() from public;
-revoke all on function public.nl_chart_series(text) from public;
-revoke all on function public.nl_analytics_summary() from public;
+  execute format('select count(*) from public.%I', tbl) into cnt;
+  return query execute format(
+    'select %s::bigint, coalesce(jsonb_agg(to_jsonb(x) order by x.id desc), ''[]''::jsonb) from (select * from public.%I order by id desc limit %s offset %s) x',
+    cnt, tbl, lim, off
+  );
+end;
+$$;
 
-grant execute on function public.nl_list_columns(text) to authenticated;
-grant execute on function public.nl_add_column(text, text, text, text) to authenticated;
-grant execute on function public.nl_rename_column(text, text, text) to authenticated;
-grant execute on function public.nl_drop_column(text, text) to authenticated;
-grant execute on function public.nl_orders_page(text, text, integer, integer) to authenticated;
-grant execute on function public.nl_clients_page(text, integer, integer) to authenticated;
-grant execute on function public.nl_orders_summary() to authenticated;
-grant execute on function public.nl_chart_series(text) to authenticated;
-grant execute on function public.nl_analytics_summary() to authenticated;
+revoke all on all functions in schema public from public;
+grant execute on all functions in schema public to authenticated;
 
 notify pgrst, 'reload schema';

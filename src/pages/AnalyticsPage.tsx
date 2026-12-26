@@ -1,10 +1,17 @@
 import { useEffect, useState } from 'react'
 import { fetchAnalyticsSummary } from '../lib/data'
-import { EMPTY_ANALYTICS_SUMMARY, type AnalyticsSummary } from '../lib/analytics'
+import type { AnalyticsSummary } from '../lib/analytics'
 import { money } from '../lib/constants'
 
 export function AnalyticsPage() {
-  const [summary, setSummary] = useState<AnalyticsSummary>(EMPTY_ANALYTICS_SUMMARY)
+  const [summary, setSummary] = useState<AnalyticsSummary>({
+    collected: 0,
+    pipeline: 0,
+    order_count: 0,
+    average_ticket: 0,
+    by_master: [],
+    by_service: [],
+  })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 

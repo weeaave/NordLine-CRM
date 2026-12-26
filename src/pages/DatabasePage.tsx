@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Plus, RefreshCw, Trash2, Save, Columns3, Table2, Pencil } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { fetchDbPage } from '../lib/data'
 import { Confirm, Modal } from '../components/Modal'
 import { Pager } from './BoardPage'
 import type { ColumnInfo } from '../types'
@@ -40,21 +41,17 @@ export function DatabasePage() {
     setLoading(true)
     setError(null)
     setDirty({})
-    const from = page * PAGE_SIZE
-    const [cols, data] = await Promise.all([
-      supabase.rpc('nl_list_columns', { tbl: table }),
-      supabase
-        .from(table)
-        .select('*', { count: 'exact' })
-        .order('id', { ascending: false })
-        .range(from, from + PAGE_SIZE - 1),
-    ])
-    if (cols.error) setError(cols.error.message)
-    else setColumns((cols.data as ColumnInfo[]) || [])
-    if (data.error) setError(prev => prev || data.error.message)
-    else {
-      setRows((data.data as Row[]) || [])
-      setTotal(data.count ?? 0)
+    try {
+      const [cols, pageData] = await Promise.all([
+        supabase.rpc('nl_list_columns', { tbl: table }),
+        fetchDbPage(table, page, PAGE_SIZE),
+      ])
+      if (cols.error) setError(cols.error.message)
+      else setColumns((cols.data as ColumnInfo[]) || [])
+      setRows(pageData.rows)
+      setTotal(pageData.total)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load rows')
     }
     setLoading(false)
   }, [table, page])
@@ -77,7 +74,7 @@ export function DatabasePage() {
     const rowId = String(row.id)
     const changes = dirty[rowId]
     if (!changes) return
-    const { error: err } = await supabase.from(table).update(changes).eq('id', row.id as number)
+    const { error: err } = await supabase.from(table).update(changes).eq('id', row.id as number).select('id')
     if (err) {
       setError(err.message)
       return
@@ -98,16 +95,16 @@ export function DatabasePage() {
       if (value === undefined || value === '') continue
       payload[column.column_name] = coerce(value, column.data_type)
     }
-    const { data, error: err } = await supabase.from(table).insert(payload).select('*').single()
+    const { error: err } = await supabase.from(table).insert(payload).select('id').single()
     if (err) {
       setError(err.message)
       return
     }
     setError(null)
-    setRows(prev => [data as Row, ...prev])
     setNewRow({})
     setShowNewRow(false)
     setNotice('Row added.')
+    await load()
   }
 
   const addColumn = async () => {
@@ -165,15 +162,15 @@ export function DatabasePage() {
 
   const commitDeleteRow = async () => {
     if (!deletingRow) return
-    const { error: err } = await supabase.from(table).delete().eq('id', deletingRow.id as number)
+    const { error: err } = await supabase.from(table).delete().eq('id', deletingRow.id as number).select('id')
     if (err) {
       setError(err.message)
       return
     }
     setError(null)
-    setRows(prev => prev.filter(r => r.id !== deletingRow.id))
     setDeletingRow(null)
     setNotice('Row deleted.')
+    await load()
   }
 
   return (
@@ -203,7 +200,7 @@ export function DatabasePage() {
           {TABLES.map(name => (
             <button
               key={name}
-              className={'db-rail-btn' + (table === name ? ' active' : '')}
+              className={`db-rail-btn${table === name ? ' active' : ''}`}
               onClick={() => {
                 setTable(name)
                 setPage(0)

@@ -67,7 +67,7 @@ export function ChartsPage() {
         <div className="toolbar">
           <div className="segmented" role="tablist" aria-label="Period">
             <button
-              className={'segment' + (granularity === 'month' ? ' active' : '')}
+              className={`segment${granularity === 'month' ? ' active' : ''}`}
               onClick={() => setGranularity('month')}
               role="tab"
               aria-selected={granularity === 'month'}
@@ -75,7 +75,7 @@ export function ChartsPage() {
               Monthly
             </button>
             <button
-              className={'segment' + (granularity === 'year' ? ' active' : '')}
+              className={`segment${granularity === 'year' ? ' active' : ''}`}
               onClick={() => setGranularity('year')}
               role="tab"
               aria-selected={granularity === 'year'}
@@ -122,7 +122,7 @@ export function ChartsPage() {
         </div>
 
         {loading ? (
-          <div className="sheet"><div className="empty">Loading charts…</div></div>
+          <div className="sheet"><div className="empty">Loading…</div></div>
         ) : (
           <div className="chart-panels">
             <section className="chart-panel">
@@ -136,13 +136,13 @@ export function ChartsPage() {
                 </div>
                 <div className="segmented sm">
                   <button
-                    className={'segment' + (clientMetric === 'clients' ? ' active' : '')}
+                    className={`segment${clientMetric === 'clients' ? ' active' : ''}`}
                     onClick={() => setClientMetric('clients')}
                   >
                     New
                   </button>
                   <button
-                    className={'segment' + (clientMetric === 'active_clients' ? ' active' : '')}
+                    className={`segment${clientMetric === 'active_clients' ? ' active' : ''}`}
                     onClick={() => setClientMetric('active_clients')}
                   >
                     Active
@@ -165,13 +165,13 @@ export function ChartsPage() {
                 </div>
                 <div className="segmented sm">
                   <button
-                    className={'segment' + (revenueMetric === 'earnings' ? ' active' : '')}
+                    className={`segment${revenueMetric === 'earnings' ? ' active' : ''}`}
                     onClick={() => setRevenueMetric('earnings')}
                   >
                     Collected
                   </button>
                   <button
-                    className={'segment' + (revenueMetric === 'pipeline' ? ' active' : '')}
+                    className={`segment${revenueMetric === 'pipeline' ? ' active' : ''}`}
                     onClick={() => setRevenueMetric('pipeline')}
                   >
                     Pipeline
